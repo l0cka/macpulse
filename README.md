@@ -71,3 +71,7 @@ Each alert suggests what to do. Clicking it opens Activity Monitor.
   differ by a point or so from System Settings.
 - The panel is one hand-drawn AppKit view in a standard menu, to avoid loading
   SwiftUI.
+
+## Licence
+
+[MIT](LICENSE)
