@@ -1,0 +1,87 @@
+import AppKit
+
+public enum Format {
+    static let missing = "–"
+
+    public static func title(_ snapshot: Snapshot) -> String {
+        cpu(snapshot) + temperature(snapshot.cpuTemperature)
+    }
+
+    public static func coloredTitle(_ snapshot: Snapshot, font: NSFont) -> NSAttributedString? {
+        let hot = snapshot.thermalState == .serious || snapshot.thermalState == .critical
+        let level = hot ? .critical : Level.temperature(snapshot.cpuTemperature)
+        guard let color = level.color else { return nil }
+        let title = NSMutableAttributedString(
+            string: cpu(snapshot), attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        title.append(NSAttributedString(
+            string: temperature(snapshot.cpuTemperature), attributes: [.font: font, .foregroundColor: color]))
+        return title
+    }
+
+    private static func cpu(_ snapshot: Snapshot) -> String {
+        let cpu = snapshot.cpu.map { padded(Int(($0 * 100).rounded())) + "%" } ?? missing
+        return cpu + "  "
+    }
+
+    static func padded(_ number: Int) -> String {
+        number < 10 ? "\u{2007}\(number)" : "\(number)"
+    }
+
+    static func percent(_ fraction: Double?) -> String {
+        fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? missing
+    }
+
+    static func temperature(_ celsius: Double?) -> String {
+        celsius.map { "\(Int($0.rounded()))°" } ?? missing
+    }
+
+    static func memory(_ used: UInt64?, of total: UInt64) -> String {
+        guard let used else { return missing }
+        let gigabyte = Double(1 << 30)
+        return String(format: "%.1f of %.0f GB", Double(used) / gigabyte, Double(total) / gigabyte)
+    }
+
+    static func fans(_ speeds: [Double]) -> String {
+        guard !speeds.isEmpty else { return missing }
+        if speeds.allSatisfy({ $0 < 1 }) { return "Off" }
+        return speeds.map { "\(Int($0.rounded()))" }.joined(separator: " / ") + " rpm"
+    }
+
+    static func rate(_ bytesPerSecond: Double?) -> String {
+        guard let value = bytesPerSecond else { return missing }
+        if value < 1_000_000 { return String(format: "%.0f KB/s", value / 1_000) }
+        if value < 1_000_000_000 { return String(format: "%.1f MB/s", value / 1_000_000) }
+        return String(format: "%.1f GB/s", value / 1_000_000_000)
+    }
+
+    static func disk(_ free: Int64?) -> String {
+        free.map { "\($0 / 1_000_000_000) GB free" } ?? missing
+    }
+
+    static func battery(_ battery: Battery, temperature celsius: Double?) -> String {
+        "\(battery.percent)%, \(battery.state)" + (celsius.map { ", " + temperature($0) } ?? "")
+    }
+
+    static func health(_ battery: Battery) -> String {
+        [battery.health.map { "\($0)%" }, battery.cycles.map { "\($0) cycles" }]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    static func thermal(_ state: ProcessInfo.ThermalState) -> (String, Level) {
+        switch state {
+        case .nominal: return ("Normal", .normal)
+        case .fair: return ("Warm", .normal)
+        case .serious: return ("Hot, slowing down", .warning)
+        case .critical: return ("Critical", .critical)
+        @unknown default: return ("Unknown", .normal)
+        }
+    }
+
+    static func pressure(_ level: Level) -> String {
+        switch level {
+        case .normal: return "Normal"
+        case .warning: return "High"
+        case .critical: return "Critical"
+        }
+    }
+}
