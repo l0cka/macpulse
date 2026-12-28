@@ -6,9 +6,16 @@ public final class PanelView: NSView {
         case meterWithTemperature(String, Double?, String, Double?)
         case detail(String, String, Level)
         case heading(String, String)
+        case trends(History)
         case separator
 
-        var height: CGFloat { self == .separator ? 13 : 22 }
+        var height: CGFloat {
+            switch self {
+            case .separator: return 13
+            case .trends: return 50
+            default: return 22
+            }
+        }
     }
 
     public var snapshot = Snapshot() {
@@ -17,7 +24,7 @@ public final class PanelView: NSView {
 
     private static let width: CGFloat = 300
     private static let inset: CGFloat = 14
-    private static let processCount = 4
+    private static let trendGap: CGFloat = 16
     private var rows: [Row] = []
 
     public init() {
@@ -39,6 +46,7 @@ public final class PanelView: NSView {
             .meterWithTemperature("CPU", snapshot.cpu, Format.percent(snapshot.cpu), snapshot.cpuTemperature),
             .meterWithTemperature("GPU", snapshot.gpu, Format.percent(snapshot.gpu), snapshot.gpuTemperature),
             .meter("Memory", memory, Format.memory(snapshot.memoryUsed, of: snapshot.memoryTotal), snapshot.memoryPressure),
+            .trends(snapshot.history),
             .separator,
             .detail("Heat", thermal, thermalLevel),
             .detail("Memory pressure", Format.pressure(snapshot.memoryPressure), snapshot.memoryPressure),
@@ -53,13 +61,19 @@ public final class PanelView: NSView {
             .detail("Network", "↓ \(Format.rate(snapshot.download))   ↑ \(Format.rate(snapshot.upload))", .normal),
             .detail("Disk", Format.disk(snapshot.diskFree), .normal),
             .separator,
-            .heading("Top processes", "% of one core"),
+            .heading("Top CPU", "% of one core"),
         ]
-        for index in 0..<processCount {
-            let process = index < snapshot.processes.count ? snapshot.processes[index] : nil
-            rows.append(.detail(process?.name ?? Format.missing, process.map { String(format: "%.0f%%", $0.percent) } ?? "", .normal))
-        }
+        rows += list(snapshot.topByCPU, count: 4) { String(format: "%.0f%%", $0.percent) }
+        rows += [.separator, .heading("Top memory", "approximate")]
+        rows += list(snapshot.topByMemory, count: 3) { Format.size($0.memory) }
         return rows
+    }
+
+    private static func list(_ processes: [ProcessUsage], count: Int, value: (ProcessUsage) -> String) -> [Row] {
+        (0..<count).map { index in
+            guard index < processes.count else { return .detail(Format.missing, "", .normal) }
+            return .detail(processes[index].name, value(processes[index]), .normal)
+        }
     }
 
     private func reload() {
@@ -76,6 +90,8 @@ public final class PanelView: NSView {
             return "\(label) \(value)"
         case .meterWithTemperature(let label, _, let value, let temperature):
             return "\(label) \(value) \(Format.temperature(temperature))"
+        case .trends(let history):
+            return "Last 10 minutes, CPU peak \(Format.percent(history.peak(\.cpu))), temperature peak \(Format.temperature(history.peak(\.temperature)))"
         case .separator:
             return nil
         }
@@ -101,12 +117,44 @@ public final class PanelView: NSView {
             case .heading(let label, let value):
                 text(label, y: y, right: 176, font: .systemFont(ofSize: 11, weight: .semibold))
                 text(value, y: y, right: right, color: .secondaryLabelColor, font: .systemFont(ofSize: 11), alignRight: true)
+            case .trends(let history):
+                let width = (right - Self.inset - Self.trendGap) / 2
+                let load = NSRect(x: Self.inset, y: y, width: width, height: row.height)
+                trend("CPU, 10 min", history.lines(\.cpu, in: 0...1), peak: Format.percent(history.peak(\.cpu)), in: load)
+                trend(
+                    "Temp, 10 min", history.lines(\.temperature, in: 30...100), peak: Format.temperature(history.peak(\.temperature)),
+                    in: load.offsetBy(dx: width + Self.trendGap, dy: 0))
             case .separator:
                 NSColor.separatorColor.setFill()
                 NSRect(x: Self.inset, y: y + 6, width: right - Self.inset, height: 1).fill()
             }
             y += row.height
         }
+    }
+
+    private func trend(_ label: String, _ lines: [[CGPoint]], peak: String, in area: NSRect) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        text(label, x: area.minX, y: area.minY, right: area.maxX, color: .secondaryLabelColor, font: font)
+        text("peak \(peak)", x: area.minX, y: area.minY, right: area.maxX, color: .secondaryLabelColor, font: font, alignRight: true)
+        let plot = NSRect(x: area.minX, y: area.minY + 22, width: area.width - 3, height: area.height - 26)
+        NSColor.quaternaryLabelColor.setFill()
+        NSRect(x: area.minX, y: plot.maxY + 1, width: area.width, height: 1).fill()
+        let path = NSBezierPath()
+        path.lineWidth = 1.5
+        path.lineJoinStyle = .round
+        path.lineCapStyle = .round
+        var end: NSPoint?
+        for line in lines {
+            for (index, point) in line.enumerated() {
+                let position = NSPoint(x: plot.minX + point.x * plot.width, y: plot.maxY - point.y * plot.height)
+                if index == 0 { path.move(to: position) } else { path.line(to: position) }
+                end = position
+            }
+        }
+        NSColor.controlAccentColor.set()
+        path.stroke()
+        guard let end else { return }
+        NSBezierPath(ovalIn: NSRect(x: end.x - 2.5, y: end.y - 2.5, width: 5, height: 5)).fill()
     }
 
     private func bar(_ fraction: Double?, y: CGFloat, right: CGFloat, level: Level) {
@@ -122,7 +170,7 @@ public final class PanelView: NSView {
 
     @discardableResult
     private func text(
-        _ string: String, y: CGFloat, right: CGFloat, color: NSColor = .labelColor,
+        _ string: String, x: CGFloat = PanelView.inset, y: CGFloat, right: CGFloat, color: NSColor = .labelColor,
         font: NSFont = .monospacedDigitSystemFont(ofSize: 13, weight: .regular), alignRight: Bool = false
     ) -> CGFloat {
         let style = NSMutableParagraphStyle()
@@ -130,7 +178,7 @@ public final class PanelView: NSView {
         style.alignment = alignRight ? .right : .left
         let attributed = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
         let size = attributed.size()
-        attributed.draw(in: NSRect(x: Self.inset, y: y + (22 - size.height) / 2, width: right - Self.inset, height: size.height))
+        attributed.draw(in: NSRect(x: x, y: y + (22 - size.height) / 2, width: right - x, height: size.height))
         return ceil(size.width)
     }
 }

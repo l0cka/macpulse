@@ -18,11 +18,59 @@ import Testing
 }
 
 @Test func processNamesKeepSpaces() {
-    let output = " %CPU COMM\n 99.5 /bin/ps\n 41.0 /Applications/Google Chrome.app/Contents/Helpers/Google Chrome Helper\n  3.2 /System/Library/WindowServer\n"
-    #expect(Sampler.parseProcesses(output, limit: 4) == [
-        ProcessUsage(name: "Google Chrome Helper", percent: 41, owner: .app("Google Chrome")),
-        ProcessUsage(name: "WindowServer", percent: 3.2, owner: .system),
+    let output = " %CPU    RSS COMM\n 99.5   1000 /bin/ps\n 41.0   2048 /Applications/Google Chrome.app/Contents/Helpers/Google Chrome Helper\n  3.2    512 /System/Library/WindowServer\n"
+    #expect(Sampler.parseProcesses(output) == [
+        ProcessUsage(name: "Google Chrome Helper", percent: 41, memory: 2 << 20, owner: .app("Google Chrome")),
+        ProcessUsage(name: "WindowServer", percent: 3.2, memory: 1 << 19, owner: .system),
     ])
+}
+
+@Test func helpersAreAddedToTheirApp() {
+    let groups = Sampler.grouped([
+        ProcessUsage(name: "Brave Browser", percent: 10, memory: 100, owner: .app("Brave Browser")),
+        ProcessUsage(name: "Brave Browser Helper", percent: 30, memory: 700, owner: .app("Brave Browser")),
+        ProcessUsage(name: "node", percent: 35, memory: 200, owner: .other),
+        ProcessUsage(name: "node", percent: 1, memory: 300, owner: .other),
+        ProcessUsage(name: "node", percent: 2, memory: 50, owner: .system),
+    ])
+    #expect(groups.count == 3)
+    #expect(Sampler.top(1, of: groups, by: \.percent) == [ProcessUsage(name: "Brave Browser", percent: 40, memory: 800, owner: .app("Brave Browser"))])
+    #expect(Sampler.top(2, of: groups, by: \.memory).map(\.memory) == [800, 500])
+}
+
+@Test func memoryAlertNamesTheBiggestAppItIsSafeToQuit() {
+    var snapshot = Snapshot()
+    snapshot.topByMemory = [
+        ProcessUsage(name: "WindowServer", percent: 0, memory: 9 << 30, owner: .system),
+        ProcessUsage(name: "Brave Browser", percent: 0, memory: 9 << 29, owner: .app("Brave Browser")),
+    ]
+    #expect(AlertMessage(.memoryCritical, snapshot: snapshot).body == "Brave Browser is using about 4.5 GB. Save your work, then quit it if you don't need it.")
+    snapshot.topByMemory[1].owner = .other
+    #expect(!AlertMessage(.memoryCritical, snapshot: snapshot).body.contains("quit"))
+    snapshot.topByMemory.removeLast()
+    #expect(AlertMessage(.memoryCritical, snapshot: snapshot).body.contains("Activity Monitor"))
+}
+
+@Test func historyKeepsTenMinutes() {
+    var history = History()
+    for time in stride(from: 0.0, through: 3600, by: 5) {
+        history.add(cpu: time == 0 ? 1 : 0.5, temperature: 65, at: time)
+    }
+    #expect(history.points.count == 121)
+    #expect(history.points.first?.time == 3000)
+    #expect(history.peak(\.cpu) == 0.5)
+    let line = history.lines(\.temperature, in: 30...100)
+    #expect(line.count == 1)
+    #expect(line.first?.first == CGPoint(x: 0, y: 0.5))
+    #expect(line.first?.last == CGPoint(x: 1, y: 0.5))
+}
+
+@Test func historyBreaksTheLineAcrossSleep() {
+    var history = History()
+    for time in [0.0, 5, 10, 200, 205] { history.add(cpu: 0.2, temperature: nil, at: time) }
+    #expect(history.lines(\.cpu, in: 0...1).map(\.count) == [3, 2])
+    #expect(history.lines(\.temperature, in: 30...100).isEmpty)
+    #expect(history.peak(\.temperature) == nil)
 }
 
 @Test func smcDecoding() {
@@ -34,11 +82,13 @@ import Testing
 @Test func formatting() {
     #expect(Format.fans([0, 0]) == "Off")
     #expect(Format.fans([1350, 1400.4]) == "1350 / 1400 rpm")
+    #expect(Format.size(877 << 20) == "877 MB")
+    #expect(Format.size(1010 << 20) == "1.0 GB")
     #expect(Format.rate(1_250_000) == "1.2 MB/s")
     var snapshot = Snapshot()
     snapshot.cpu = 0.07
     snapshot.cpuTemperature = 46.6
-    #expect(Format.title(snapshot) == "\u{2007}7%  47°")
+    #expect(Format.title(snapshot) == "7%\u{2007}  47°")
 }
 
 @Test func temperatureColors() {
@@ -129,13 +179,19 @@ private func hotSnapshot(cpu: Double = 0.9, temperature: Double = 95) -> Snapsho
     Thread.sleep(forTimeInterval: 1)
     let snapshot = sampler.sample(full: true)
     #expect(snapshot.cpu != nil)
-    #expect(snapshot.processes.count == 4)
+    #expect(snapshot.topByCPU.count == 4)
+    #expect(snapshot.topByMemory.count == 3)
     print(snapshot)
     guard let path = ProcessInfo.processInfo.environment["PANEL_PNG"] else { return }
     let panel = PanelView()
     var hot = snapshot
     hot.cpuTemperature = 93
     hot.gpuTemperature = 80
+    hot.history = History()
+    for step in 0...120 where !(50...58).contains(step) {
+        let wave = sin(Double(step) / 9)
+        hot.history.add(cpu: 0.4 + 0.35 * wave, temperature: 70 + 23 * wave, at: Double(step) * 5)
+    }
     panel.snapshot = hot
     for appearance in [NSAppearance.Name.aqua, .darkAqua] {
         panel.appearance = NSAppearance(named: appearance)

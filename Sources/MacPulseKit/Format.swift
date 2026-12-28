@@ -19,12 +19,12 @@ public enum Format {
     }
 
     private static func cpu(_ snapshot: Snapshot) -> String {
-        let cpu = snapshot.cpu.map { padded(Int(($0 * 100).rounded())) + "%" } ?? missing
+        let cpu = snapshot.cpu.map { percentKeepingWidth(Int(($0 * 100).rounded())) } ?? missing
         return cpu + "  "
     }
 
-    static func padded(_ number: Int) -> String {
-        number < 10 ? "\u{2007}\(number)" : "\(number)"
+    static func percentKeepingWidth(_ number: Int) -> String {
+        number < 10 ? "\(number)%\u{2007}" : "\(number)%"
     }
 
     static func percent(_ fraction: Double?) -> String {
@@ -39,6 +39,11 @@ public enum Format {
         guard let used else { return missing }
         let gigabyte = Double(1 << 30)
         return String(format: "%.1f of %.0f GB", Double(used) / gigabyte, Double(total) / gigabyte)
+    }
+
+    static func size(_ bytes: UInt64) -> String {
+        let megabytes = Double(bytes) / Double(1 << 20)
+        return megabytes < 1000 ? String(format: "%.0f MB", megabytes) : String(format: "%.1f GB", megabytes / 1024)
     }
 
     static func fans(_ speeds: [Double]) -> String {
