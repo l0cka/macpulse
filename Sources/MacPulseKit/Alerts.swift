@@ -78,7 +78,7 @@ public struct AlertMessage: Equatable {
 
     public init(_ kind: AlertKind, snapshot: Snapshot) {
         let temperature = Format.temperature([snapshot.cpuTemperature, snapshot.gpuTemperature].compactMap { $0 }.max())
-        let culprit = Self.advice(for: snapshot.processes.first)
+        let culprit = Self.advice(for: snapshot.topByCPU.first)
         switch kind {
         case .fansStopped:
             title = "Hot, but the fans are off (\(temperature))"
@@ -97,8 +97,18 @@ public struct AlertMessage: Equatable {
             body = "Unplug the charger and move your Mac somewhere cooler until it drops below 40°. Heat ages the battery."
         case .memoryCritical:
             title = "Memory is nearly full"
-            body = "Save your work, then quit apps you aren't using. Activity Monitor's Memory tab shows the biggest ones."
+            body = Self.memoryAdvice(for: snapshot.topByMemory)
         }
+    }
+
+    static func memoryAdvice(for processes: [ProcessUsage]) -> String {
+        let biggest = processes.first { $0.owner != .system && $0.memory >= 1 << 30 }
+        guard let biggest else {
+            return "Save your work, then quit apps you aren't using. Activity Monitor's Memory tab shows the biggest ones."
+        }
+        let usage = "\(biggest.name) is using about \(Format.size(biggest.memory))."
+        if case .app = biggest.owner { return "\(usage) Save your work, then quit it if you don't need it." }
+        return "\(usage) Save your work, then check whether you still need it running."
     }
 
     static func advice(for process: ProcessUsage?) -> String {

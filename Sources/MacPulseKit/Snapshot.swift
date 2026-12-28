@@ -36,6 +36,7 @@ public struct ProcessUsage: Equatable {
 
     public var name: String
     public var percent: Double
+    public var memory: UInt64 = 0
     public var owner: Owner = .other
 
     static func owner(ofPath path: String) -> Owner {
@@ -64,7 +65,9 @@ public struct Snapshot {
     public var upload: Double?
     public var diskFree: Int64?
     public var diskTotal: Int64?
-    public var processes: [ProcessUsage] = []
+    public var topByCPU: [ProcessUsage] = []
+    public var topByMemory: [ProcessUsage] = []
+    public var history = History()
 
     public init() {}
 }

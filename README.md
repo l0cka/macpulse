@@ -1,8 +1,8 @@
 # MacPulse
 
 A small menu bar monitor for Apple silicon Macs. The menu bar shows CPU load and
-CPU temperature. Click it for GPU, memory, fans, power, battery, network, disk
-and the busiest processes.
+CPU temperature. Click it for 10-minute trends, GPU, memory, fans, power,
+battery, network, disk and the apps using the most CPU and memory.
 
 ## Build and run
 
@@ -26,7 +26,7 @@ tick **Start at Login** in its menu.
 | CPU, memory | Mach host statistics |
 | Battery | `AppleSmartBattery` |
 | Network | Interface counters for `en*` only, so VPN traffic is not counted twice |
-| Processes | `/bin/ps`, which can see system processes without admin rights |
+| Processes and their memory | `/bin/ps`, which can see system processes without admin rights |
 
 ## Icon
 
@@ -69,6 +69,17 @@ Each alert suggests what to do. Clicking it opens Activity Monitor.
   beside it do not shift as the load passes 10%.
 - "Heat" is macOS's own thermal state. The menu bar temperature also turns red
   when macOS reports Serious or Critical.
+- An app's helper processes are added together and shown under the app's name.
+  Other processes are added together when they share a name.
+- App memory is the total resident memory of its processes. Memory they share is
+  counted more than once, so it is approximate and can exceed Activity Monitor's
+  figure.
+- The memory alert names the biggest app using 1 GB or more, but never a process
+  it recognises as part of macOS.
+- The trends cover the last 10 minutes. They are kept in memory only, so they
+  clear when MacPulse quits. Load is drawn from 0 to 100% and temperature from
+  30° to 100°. A gap means there were no readings for over 20 seconds, usually
+  because the Mac was asleep.
 - Process percentages are per core, as in Activity Monitor, so they can pass 100%.
 - Battery health is nominal charge capacity divided by design capacity. It can
   differ by a point or so from System Settings.

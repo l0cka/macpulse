@@ -40,8 +40,11 @@ public final class Sampler {
             last.watts = smc?.value("PSTR")
             last.battery = Self.battery()
             sampleDisk()
-            last.processes = Self.topProcesses(4)
+            let processes = Self.processes()
+            last.topByCPU = Self.top(4, of: processes, by: \.percent)
+            last.topByMemory = Self.top(3, of: processes, by: \.memory)
         }
+        last.history.add(cpu: last.cpu, temperature: last.cpuTemperature, at: Self.clock())
         return last
     }
 
@@ -62,15 +65,39 @@ public final class Sampler {
         return valid.isEmpty ? nil : valid.reduce(0, +) / Double(valid.count)
     }
 
-    static func parseProcesses(_ output: String, limit: Int) -> [ProcessUsage] {
-        output.split(separator: "\n").compactMap { line -> ProcessUsage? in
-            let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-            guard parts.count == 2, let percent = Double(parts[0]) else { return nil }
-            let path = parts[1].trimmingCharacters(in: .whitespaces)
+    static func parseProcesses(_ output: String) -> [ProcessUsage] {
+        output.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard parts.count == 3, let percent = Double(parts[0]), let kilobytes = UInt64(parts[1]) else { return nil }
+            let path = parts[2].trimmingCharacters(in: .whitespaces)
             let name = path.split(separator: "/").last.map(String.init) ?? path
-            return name == "ps" ? nil : ProcessUsage(name: name, percent: percent, owner: ProcessUsage.owner(ofPath: path))
+            return name == "ps" ? nil : ProcessUsage(name: name, percent: percent, memory: kilobytes * 1024, owner: ProcessUsage.owner(ofPath: path))
         }
-        .prefix(limit).map { $0 }
+    }
+
+    static func grouped(_ processes: [ProcessUsage]) -> [ProcessUsage] {
+        var groups: [String: ProcessUsage] = [:]
+        for process in processes {
+            var usage = process
+            if case .app(let app) = process.owner { usage.name = app }
+            let key = "\(usage.owner) \(usage.name)"
+            if let group = groups[key] {
+                usage.percent += group.percent
+                usage.memory += group.memory
+            }
+            groups[key] = usage
+        }
+        return Array(groups.values)
+    }
+
+    static func top<Value: Comparable>(_ limit: Int, of processes: [ProcessUsage], by value: KeyPath<ProcessUsage, Value>) -> [ProcessUsage] {
+        Array(processes.sorted {
+            $0[keyPath: value] == $1[keyPath: value] ? $0.name < $1.name : $0[keyPath: value] > $1[keyPath: value]
+        }.prefix(limit))
+    }
+
+    private static func clock() -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
     }
 
     private func temperature(_ sensors: [String]) -> Double? {
@@ -187,17 +214,17 @@ public final class Sampler {
         return result
     }
 
-    private static func topProcesses(_ limit: Int) -> [ProcessUsage] {
+    private static func processes() -> [ProcessUsage] {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-Axo", "pcpu,comm", "-r"]
+        process.arguments = ["-Axo", "pcpu,rss,comm"]
         process.environment = ["LC_ALL": "C"]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return parseProcesses(String(decoding: data, as: UTF8.self), limit: limit)
+        return grouped(parseProcesses(String(decoding: data, as: UTF8.self)))
     }
 }
