@@ -64,6 +64,9 @@ Each alert suggests what to do. Clicking it opens Activity Monitor.
   (Mac17,8), where they rose most under CPU and GPU load. Other chips may differ.
 - Temperatures turn yellow at 75° and red at 90°. The limits are in
   `Level.temperature` in `Sources/MacPulseKit/Snapshot.swift`.
+- The menu bar item is only as wide as its text. macOS adds the rest of the
+  spacing. Single-digit loads have a blank digit after the % sign, so the items
+  beside it do not shift as the load passes 10%.
 - "Heat" is macOS's own thermal state. The menu bar temperature also turns red
   when macOS reports Serious or Critical.
 - Process percentages are per core, as in Activity Monitor, so they can pass 100%.

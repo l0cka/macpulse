@@ -38,7 +38,7 @@ import Testing
     var snapshot = Snapshot()
     snapshot.cpu = 0.07
     snapshot.cpuTemperature = 46.6
-    #expect(Format.title(snapshot) == "\u{2007}7%  47°")
+    #expect(Format.title(snapshot) == "7%\u{2007}  47°")
 }
 
 @Test func temperatureColors() {

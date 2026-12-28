@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         } else {
             button.title = title
         }
+        let width = ceil(button.attributedTitle.size().width)
+        if statusItem.length != width { statusItem.length = width }
         button.setAccessibilityLabel("MacPulse, CPU \(title)")
     }
 
