@@ -114,10 +114,18 @@ import Testing
     #expect(Format.size(877 << 20) == "877 MB")
     #expect(Format.size(1010 << 20) == "1.0 GB")
     #expect(Format.rate(1_250_000) == "1.2 MB/s")
+}
+
+@Test func menuBarReadingRoundsAndSpeaks() {
+    #expect(MenuBarReading(Snapshot()) == MenuBarReading())
+    #expect(MenuBarReading().spoken == "CPU –, –")
     var snapshot = Snapshot()
-    snapshot.cpu = 0.07
+    snapshot.cpu = 0.074
     snapshot.cpuTemperature = 46.6
-    #expect(Format.title(snapshot) == "7%\u{2007}  47°")
+    #expect(MenuBarReading(snapshot).spoken == "CPU 7%, 47°")
+    let before = MenuBarReading(snapshot)
+    snapshot.cpu = 0.071
+    #expect(MenuBarReading(snapshot) == before)
 }
 
 @Test func temperatureColors() {
@@ -125,19 +133,13 @@ import Testing
     #expect(Level.temperature(74.9) == .normal)
     #expect(Level.temperature(75) == .warning)
     #expect(Level.temperature(90) == .critical)
-    let font = NSFont.systemFont(ofSize: 12)
     var snapshot = Snapshot()
-    snapshot.cpu = 0.5
     snapshot.cpuTemperature = 50
-    #expect(Format.titleLevel(snapshot) == .normal)
+    #expect(MenuBarReading(snapshot).level == .normal)
     snapshot.cpuTemperature = 80
-    #expect(Format.titleLevel(snapshot) == .warning)
-    let title = Format.coloredTitle(Format.title(snapshot), level: .warning, font: font)
-    #expect(title.string == Format.title(snapshot))
-    #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
-    #expect(title.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor == .systemYellow)
+    #expect(MenuBarReading(snapshot).level == .warning)
     snapshot.thermalState = .serious
-    #expect(Format.titleLevel(snapshot) == .critical)
+    #expect(MenuBarReading(snapshot).level == .critical)
 }
 
 private func hotSnapshot(cpu: Double = 0.9, temperature: Double = 95) -> Snapshot {

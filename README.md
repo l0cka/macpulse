@@ -1,8 +1,9 @@
 # MacPulse
 
-A small menu bar monitor for Apple silicon Macs. The menu bar shows CPU load and
-CPU temperature. Click it for 10-minute trends, GPU, memory, fans, power,
-battery, network, disk and the apps using the most CPU and memory.
+A small menu bar monitor for Apple silicon Macs. The menu bar shows one ring: it
+fills with CPU load, and the number inside is the CPU temperature. Click it for
+the exact load, 10-minute trends, GPU, memory, fans, power, battery, network,
+disk and the apps using the most CPU and memory.
 
 ## Build and run
 
@@ -64,19 +65,19 @@ Each alert suggests what to do. Clicking it opens Activity Monitor.
   Battery temperature is read about every 30 seconds.
 - With the panel open, processes refresh about every 4 seconds, battery charge
   every 10 and disk space every 30, because those are the slowest to read.
-- The menu bar text is drawn into a layer, not set as the button's title. Each
-  title change made macOS lay out the menu bar item again, which cost more than
-  taking all the readings. `MenuBarLabel` redraws it when the text, appearance or
-  screen scale changes.
+- The menu bar ring is drawn into a layer, not set as the button's title or image.
+  Each change to those made macOS lay out the menu bar item again, which cost more
+  than taking all the readings. `MenuBarRing` redraws it when the reading,
+  appearance or screen scale changes.
 - Temperatures are averages across the CPU (`Tp*`) or GPU (`Tg*`) sensors. Apple
   does not document these names. They were chosen by load testing on an M5 Pro
   (Mac17,8), where they rose most under CPU and GPU load. Other chips may differ.
 - Temperatures turn yellow at 75° and red at 90°. The limits are in
   `Level.temperature` in `Sources/MacPulseKit/Snapshot.swift`.
-- The menu bar item is only as wide as its text. macOS adds the rest of the
-  spacing. Single-digit loads have a blank digit after the % sign, so the items
-  beside it do not shift as the load passes 10%.
-- "Heat" is macOS's own thermal state. The menu bar temperature also turns red
+- The ring turns yellow or red with the temperature. Its unfilled part is tinted
+  too, so heat shows even when the load is low. It is always the same width, so
+  the items beside it do not shift.
+- "Heat" is macOS's own thermal state. The ring also turns red
   when macOS reports Serious or Critical.
 - An app's helper processes are added together and shown under the app's name.
   Other processes are added together when they share a name.

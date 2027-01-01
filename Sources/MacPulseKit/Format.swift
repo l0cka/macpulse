@@ -3,34 +3,6 @@ import AppKit
 public enum Format {
     static let missing = "–"
 
-    public static func title(_ snapshot: Snapshot) -> String {
-        cpu(snapshot) + temperature(snapshot.cpuTemperature)
-    }
-
-    public static func titleLevel(_ snapshot: Snapshot) -> Level {
-        let hot = snapshot.thermalState == .serious || snapshot.thermalState == .critical
-        return hot ? .critical : Level.temperature(snapshot.cpuTemperature)
-    }
-
-    static func coloredTitle(_ title: String, level: Level, font: NSFont) -> NSAttributedString {
-        let colored = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
-        if let color = level.color, let gap = title.range(of: titleGap) {
-            colored.addAttribute(.foregroundColor, value: color, range: NSRange(gap.upperBound..., in: title))
-        }
-        return colored
-    }
-
-    private static let titleGap = "  "
-
-    private static func cpu(_ snapshot: Snapshot) -> String {
-        let cpu = snapshot.cpu.map { percentKeepingWidth(Int(($0 * 100).rounded())) } ?? missing
-        return cpu + titleGap
-    }
-
-    static func percentKeepingWidth(_ number: Int) -> String {
-        number < 10 ? "\(number)%\u{2007}" : "\(number)%"
-    }
-
     static func percent(_ fraction: Double?) -> String {
         fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? missing
     }

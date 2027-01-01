@@ -4,8 +4,8 @@ import ServiceManagement
 import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let label = MenuBarLabel()
+    private let statusItem = NSStatusBar.system.statusItem(withLength: MenuBarRing.diameter)
+    private let ring = MenuBarRing()
     private let panel = PanelView()
     private let loginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
     private let queue = DispatchQueue(label: "sampler", qos: .utility, autoreleaseFrequency: .workItem)
@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var isOpen = false
     private var screensAreAsleep = false
     private var latest = Snapshot()
-    private var shown: (title: String, level: Level)?
+    private var shown = MenuBarReading()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -33,11 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(loginItem)
         menu.addItem(withTitle: "Quit MacPulse", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         if let button = statusItem.button {
-            label.frame = button.bounds
-            label.autoresizingMask = [.width, .height]
-            button.addSubview(label)
+            ring.frame = button.bounds
+            ring.autoresizingMask = [.width, .height]
+            button.addSubview(ring)
         }
-        showTitle("–", level: .normal)
+        show(MenuBarReading())
         statusItem.menu = menu
         let center = UNUserNotificationCenter.current()
         center.delegate = self
@@ -93,13 +93,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func refresh(full: Bool, showPanel: Bool) {
         let snapshot = sampler.sample(full: full)
         latest = snapshot
-        let title = Format.title(snapshot)
-        let level = Format.titleLevel(snapshot)
-        let titleChanged = shown.map { $0 != (title, level) } ?? true
-        shown = (title, level)
-        if titleChanged || showPanel {
+        let reading = MenuBarReading(snapshot)
+        let readingChanged = reading != shown
+        shown = reading
+        if readingChanged || showPanel {
             DispatchQueue.main.async {
-                if titleChanged { self.showTitle(title, level: level) }
+                if readingChanged { self.show(reading) }
                 if showPanel { self.panel.snapshot = snapshot }
             }
         }
@@ -132,10 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         completionHandler()
     }
 
-    private func showTitle(_ title: String, level: Level) {
-        let width = label.show(title, level: level)
-        if statusItem.length != width { statusItem.length = width }
-        statusItem.button?.setAccessibilityLabel("MacPulse, CPU \(title)")
+    private func show(_ reading: MenuBarReading) {
+        ring.reading = reading
+        statusItem.button?.setAccessibilityLabel("MacPulse, \(reading.spoken)")
     }
 
     @objc private func openActivityMonitor() {
