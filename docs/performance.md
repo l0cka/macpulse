@@ -23,11 +23,15 @@ Instructions and wakeups are steadier, so compare those first.
 The panel-open figures come from running the open-panel sampling without showing
 the menu, so they leave out the cost of drawing it.
 
+The menu bar showed text when these were taken. The ring that replaced it uses
+about 8% more instructions with the panel closed: 95–102 million a minute, against
+88–94 million for the text in the same runs.
+
 ## What made the difference
 
 | Change | Before | After |
 | --- | --- | --- |
-| Menu bar text drawn into a layer | 15.7 million instructions an update | 1.2 million |
+| Menu bar reading drawn into a layer | 15.7 million instructions an update | 1.2 million |
 | Interface names taken from the counter reply, not looked up | 550 µs a read | 52 µs |
 | Alert-only sensors read when they can matter | 68 sensors a sample | 23 on most samples |
 | Disk space read every 30 seconds, not 2 | 6.8 ms a read | same, 15 times less often |

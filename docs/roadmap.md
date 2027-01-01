@@ -1,7 +1,7 @@
 # Roadmap
 
 Ideas in suggested order. Nothing here is built yet. Each one should keep
-MacPulse under 100 million instructions a minute with the panel closed (see
+MacPulse near 100 million instructions a minute with the panel closed (see
 [performance.md](performance.md)). Running costs are estimates.
 
 ## Next
