@@ -56,9 +56,18 @@ Each alert suggests what to do. Clicking it opens Activity Monitor.
 
 ## Design notes
 
-- With the panel closed, only the menu bar readings, network counters and alert
-  inputs are sampled, every 5 seconds. With it open, everything is sampled every
-  2 seconds.
+- With the panel closed, MacPulse samples every 5 seconds, or every 15 while the
+  screens are asleep. With it open, it samples every 2 seconds.
+- With the panel closed, readings that only alerts need are taken only when they
+  can matter. GPU temperature is read about every 15 seconds, or on every sample
+  once the CPU or GPU reaches 65°. GPU load is read from 75° and fans from 85°.
+  Battery temperature is read about every 30 seconds.
+- With the panel open, processes refresh about every 4 seconds, battery charge
+  every 10 and disk space every 30, because those are the slowest to read.
+- The menu bar text is drawn into a layer, not set as the button's title. Each
+  title change made macOS lay out the menu bar item again, which cost more than
+  taking all the readings. `MenuBarLabel` redraws it when the text, appearance or
+  screen scale changes.
 - Temperatures are averages across the CPU (`Tp*`) or GPU (`Tg*`) sensors. Apple
   does not document these names. They were chosen by load testing on an M5 Pro
   (Mac17,8), where they rose most under CPU and GPU load. Other chips may differ.

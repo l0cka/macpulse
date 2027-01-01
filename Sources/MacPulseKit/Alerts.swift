@@ -3,6 +3,9 @@ import Foundation
 public enum AlertKind: CaseIterable {
     case fansStopped, throttling, hotWhileIdle, sustainedHeat, hotBattery, memoryCritical
 
+    static let fansMatterFrom: Double = 85
+    static let idleLoadMattersFrom: Double = 75
+
     var isChipHeat: Bool {
         switch self {
         case .fansStopped, .throttling, .hotWhileIdle, .sustainedHeat: return true
@@ -22,12 +25,12 @@ public enum AlertKind: CaseIterable {
         let hottest = max(snapshot.cpuTemperature ?? 0, snapshot.gpuTemperature ?? 0)
         switch self {
         case .fansStopped:
-            return hottest >= 85 && !snapshot.fans.isEmpty && snapshot.fans.allSatisfy { $0 < 1 }
+            return hottest >= Self.fansMatterFrom && !snapshot.fans.isEmpty && snapshot.fans.allSatisfy { $0 < 1 }
         case .throttling:
             return snapshot.thermalState == .serious || snapshot.thermalState == .critical
         case .hotWhileIdle:
             guard let cpu = snapshot.cpu, let gpu = snapshot.gpu else { return false }
-            return hottest >= 75 && cpu < 0.2 && gpu < 0.2
+            return hottest >= Self.idleLoadMattersFrom && cpu < 0.2 && gpu < 0.2
         case .sustainedHeat:
             return hottest >= 90
         case .hotBattery:

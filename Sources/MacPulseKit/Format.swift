@@ -7,20 +7,24 @@ public enum Format {
         cpu(snapshot) + temperature(snapshot.cpuTemperature)
     }
 
-    public static func coloredTitle(_ snapshot: Snapshot, font: NSFont) -> NSAttributedString? {
+    public static func titleLevel(_ snapshot: Snapshot) -> Level {
         let hot = snapshot.thermalState == .serious || snapshot.thermalState == .critical
-        let level = hot ? .critical : Level.temperature(snapshot.cpuTemperature)
-        guard let color = level.color else { return nil }
-        let title = NSMutableAttributedString(
-            string: cpu(snapshot), attributes: [.font: font, .foregroundColor: NSColor.labelColor])
-        title.append(NSAttributedString(
-            string: temperature(snapshot.cpuTemperature), attributes: [.font: font, .foregroundColor: color]))
-        return title
+        return hot ? .critical : Level.temperature(snapshot.cpuTemperature)
     }
+
+    static func coloredTitle(_ title: String, level: Level, font: NSFont) -> NSAttributedString {
+        let colored = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        if let color = level.color, let gap = title.range(of: titleGap) {
+            colored.addAttribute(.foregroundColor, value: color, range: NSRange(gap.upperBound..., in: title))
+        }
+        return colored
+    }
+
+    private static let titleGap = "  "
 
     private static func cpu(_ snapshot: Snapshot) -> String {
         let cpu = snapshot.cpu.map { percentKeepingWidth(Int(($0 * 100).rounded())) } ?? missing
-        return cpu + "  "
+        return cpu + titleGap
     }
 
     static func percentKeepingWidth(_ number: Int) -> String {

@@ -19,10 +19,39 @@ import Testing
 
 @Test func processNamesKeepSpaces() {
     let output = " %CPU    RSS COMM\n 99.5   1000 /bin/ps\n 41.0   2048 /Applications/Google Chrome.app/Contents/Helpers/Google Chrome Helper\n  3.2    512 /System/Library/WindowServer\n"
-    #expect(Sampler.parseProcesses(output) == [
+    var owners: [String: (name: String, owner: ProcessUsage.Owner)] = ["/gone": ("gone", .other)]
+    let expected = [
         ProcessUsage(name: "Google Chrome Helper", percent: 41, memory: 2 << 20, owner: .app("Google Chrome")),
         ProcessUsage(name: "WindowServer", percent: 3.2, memory: 1 << 19, owner: .system),
-    ])
+    ]
+    #expect(Sampler.parseProcesses(Data(output.utf8), owners: &owners) == expected)
+    #expect(owners["/gone"] == nil)
+    #expect(Sampler.parseProcesses(Data(output.utf8), owners: &owners) == expected)
+}
+
+@Test func slowReadingsWaitUntilDue() {
+    var due = Sampler.Due(every: 30)
+    let results = [100.0, 129, 130].map { due.check(at: $0) }
+    #expect(results == [true, false, true])
+    let forced = due.check(at: 131, force: true)
+    let later = [160.0, 5].map { due.check(at: $0) }
+    #expect(forced && later == [false, true])
+}
+
+@Test func networkCountersMatchTheSystem() throws {
+    func expected() -> UInt32 {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        getifaddrs(&first)
+        defer { freeifaddrs(first) }
+        return sequence(first: first, next: { $0?.pointee.ifa_next }).reduce(UInt32(0)) { total, item in
+            guard let entry = item?.pointee, entry.ifa_addr?.pointee.sa_family == UInt8(AF_LINK),
+                  String(cString: entry.ifa_name).hasPrefix("en"), let data = entry.ifa_data else { return total }
+            return total &+ data.assumingMemoryBound(to: if_data.self).pointee.ifi_ibytes
+        }
+    }
+    let before = expected()
+    let traffic = try #require(Sampler.readTraffic())
+    #expect(UInt32(truncatingIfNeeded: traffic.received) &- before <= expected() &- before)
 }
 
 @Test func helpersAreAddedToTheirApp() {
@@ -100,14 +129,15 @@ import Testing
     var snapshot = Snapshot()
     snapshot.cpu = 0.5
     snapshot.cpuTemperature = 50
-    #expect(Format.coloredTitle(snapshot, font: font) == nil)
+    #expect(Format.titleLevel(snapshot) == .normal)
     snapshot.cpuTemperature = 80
-    let title = Format.coloredTitle(snapshot, font: font)
-    #expect(title?.string == Format.title(snapshot))
-    #expect(title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
-    #expect(title?.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor == .systemYellow)
+    #expect(Format.titleLevel(snapshot) == .warning)
+    let title = Format.coloredTitle(Format.title(snapshot), level: .warning, font: font)
+    #expect(title.string == Format.title(snapshot))
+    #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
+    #expect(title.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor == .systemYellow)
     snapshot.thermalState = .serious
-    #expect(Format.coloredTitle(snapshot, font: font)?.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor == .systemRed)
+    #expect(Format.titleLevel(snapshot) == .critical)
 }
 
 private func hotSnapshot(cpu: Double = 0.9, temperature: Double = 95) -> Snapshot {
