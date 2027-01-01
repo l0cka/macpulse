@@ -16,6 +16,25 @@ public final class Sampler {
     private var ticks: [UInt32]?
     private var traffic: Traffic?
     private var last = Snapshot()
+    private var owners: [String: (name: String, owner: ProcessUsage.Owner)] = [:]
+    private var gpuTemperatureDue = Due(every: 14)
+    private var batteryTemperatureDue = Due(every: 29)
+    private var batteryDue = Due(every: 10)
+    private var diskDue = Due(every: 30)
+    private var processesDue = Due(every: 3.5)
+
+    struct Due {
+        let every: TimeInterval
+        private var last: TimeInterval?
+
+        init(every: TimeInterval) { self.every = every }
+
+        mutating func check(at time: TimeInterval, force: Bool = false) -> Bool {
+            if !force, let last, time >= last, time - last < every { return false }
+            last = time
+            return true
+        }
+    }
 
     public init() {
         let sensors = smc?.keys(withPrefixes: ["Tp", "Tg", "TB"]) ?? []
@@ -26,26 +45,35 @@ public final class Sampler {
     }
 
     public func sample(full: Bool) -> Snapshot {
+        let now = Self.clock()
         sampleCPU()
         sampleNetwork()
         last.cpuTemperature = temperature(cpuSensors)
         last.thermalState = ProcessInfo.processInfo.thermalState
-        last.gpu = Self.gpuUsage()
-        last.gpuTemperature = temperature(gpuSensors)
         last.memoryPressure = Self.memoryPressure()
-        last.fans = (0..<fanCount).compactMap { smc?.value("F\($0)Ac") }
-        last.batteryTemperature = batterySensors.compactMap { smc?.value($0) }.filter { $0 > 0 && $0 < 100 }.max()
+        let isWarm = Self.hottest(last) >= Self.warmFrom
+        if gpuTemperatureDue.check(at: now, force: full || isWarm) { last.gpuTemperature = temperature(gpuSensors) }
+        let hottest = Self.hottest(last)
+        if full || hottest >= AlertKind.idleLoadMattersFrom { last.gpu = Self.gpuUsage() }
+        if full || hottest >= AlertKind.fansMatterFrom { last.fans = (0..<fanCount).compactMap { smc?.value("F\($0)Ac") } }
+        if batteryTemperatureDue.check(at: now) {
+            last.batteryTemperature = batterySensors.compactMap { smc?.value($0) }.filter { $0 > 0 && $0 < 100 }.max()
+        }
         if full {
             last.memoryUsed = Self.memoryUsed()
             last.watts = smc?.value("PSTR")
-            last.battery = Self.battery()
-            sampleDisk()
-            let processes = Self.processes()
-            last.topByCPU = Self.top(4, of: processes, by: \.percent)
-            last.topByMemory = Self.top(3, of: processes, by: \.memory)
+            if batteryDue.check(at: now) { last.battery = Self.battery() }
+            if diskDue.check(at: now) { sampleDisk() }
+            if processesDue.check(at: now) { sampleProcesses() }
         }
-        last.history.add(cpu: last.cpu, temperature: last.cpuTemperature, at: Self.clock())
+        last.history.add(cpu: last.cpu, temperature: last.cpuTemperature, at: now)
         return last
+    }
+
+    private static let warmFrom: Double = 65
+
+    private static func hottest(_ snapshot: Snapshot) -> Double {
+        max(snapshot.cpuTemperature ?? 0, snapshot.gpuTemperature ?? 0)
     }
 
     static func usage(from old: [UInt32], to new: [UInt32]) -> Double? {
@@ -65,14 +93,28 @@ public final class Sampler {
         return valid.isEmpty ? nil : valid.reduce(0, +) / Double(valid.count)
     }
 
-    static func parseProcesses(_ output: String) -> [ProcessUsage] {
-        output.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count == 3, let percent = Double(parts[0]), let kilobytes = UInt64(parts[1]) else { return nil }
-            let path = parts[2].trimmingCharacters(in: .whitespaces)
-            let name = path.split(separator: "/").last.map(String.init) ?? path
-            return name == "ps" ? nil : ProcessUsage(name: name, percent: percent, memory: kilobytes * 1024, owner: ProcessUsage.owner(ofPath: path))
+    static func parseProcesses(
+        _ output: Data, owners: inout [String: (name: String, owner: ProcessUsage.Owner)]
+    ) -> [ProcessUsage] {
+        var seen: [String: (name: String, owner: ProcessUsage.Owner)] = [:]
+        let processes = output.withUnsafeBytes { buffer in
+            buffer.split(separator: UInt8(ascii: "\n")).compactMap { line -> ProcessUsage? in
+                let parts = line.split(separator: UInt8(ascii: " "), maxSplits: 2)
+                guard parts.count == 3, let percent = Double(String(decoding: parts[0], as: UTF8.self)),
+                      let kilobytes = UInt64(String(decoding: parts[1], as: UTF8.self)) else { return nil }
+                let path = String(decoding: parts[2], as: UTF8.self)
+                let known = seen[path] ?? owners[path] ?? identify(path)
+                seen[path] = known
+                return known.name == "ps" ? nil : ProcessUsage(name: known.name, percent: percent, memory: kilobytes * 1024, owner: known.owner)
+            }
         }
+        owners = seen
+        return processes
+    }
+
+    private static func identify(_ padded: String) -> (name: String, owner: ProcessUsage.Owner) {
+        let path = padded.trimmingCharacters(in: .whitespaces)
+        return (path.split(separator: "/").last.map(String.init) ?? path, ProcessUsage.owner(ofPath: path))
     }
 
     static func grouped(_ processes: [ProcessUsage]) -> [ProcessUsage] {
@@ -187,34 +229,39 @@ public final class Sampler {
         return IORegistryEntryCreateCFProperty(service, name as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
     }
 
-    private static func readTraffic() -> Traffic? {
+    static func readTraffic() -> Traffic? {
         var query: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var length = 0
         guard sysctl(&query, 6, nil, &length, nil, 0) == 0 else { return nil }
         length += 4096
-        var buffer = [UInt8](repeating: 0, count: length)
-        guard sysctl(&query, 6, &buffer, &length, nil, 0) == 0 else { return nil }
-        var result = Traffic(received: 0, sent: 0, time: ProcessInfo.processInfo.systemUptime)
-        buffer.withUnsafeBytes { raw in
+        return withUnsafeTemporaryAllocation(byteCount: length, alignment: 8) { buffer in
+            guard sysctl(&query, 6, buffer.baseAddress, &length, nil, 0) == 0 else { return nil }
+            var result = Traffic(received: 0, sent: 0, time: ProcessInfo.processInfo.systemUptime)
+            let headerSize = MemoryLayout<if_msghdr2>.size
+            let nameOffset = headerSize + MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data)!
             var offset = 0
             while offset + MemoryLayout<if_msghdr>.size <= length {
-                let header = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
+                let header = buffer.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
                 guard header.ifm_msglen > 0 else { break }
-                if Int32(header.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= length {
-                    let message = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
-                    if if_indextoname(UInt32(message.ifm_index), &name) != nil, String(cString: name).hasPrefix("en") {
-                        result.received += message.ifm_data.ifi_ibytes
-                        result.sent += message.ifm_data.ifi_obytes
-                    }
+                if Int32(header.ifm_type) == RTM_IFINFO2, offset + nameOffset + 2 <= length,
+                   buffer[offset + nameOffset] == UInt8(ascii: "e"), buffer[offset + nameOffset + 1] == UInt8(ascii: "n") {
+                    let message = buffer.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                    result.received += message.ifm_data.ifi_ibytes
+                    result.sent += message.ifm_data.ifi_obytes
                 }
                 offset += Int(header.ifm_msglen)
             }
+            return result
         }
-        return result
     }
 
-    private static func processes() -> [ProcessUsage] {
+    private func sampleProcesses() {
+        let processes = Self.grouped(Self.parseProcesses(Self.processList(), owners: &owners))
+        last.topByCPU = Self.top(4, of: processes, by: \.percent)
+        last.topByMemory = Self.top(3, of: processes, by: \.memory)
+    }
+
+    private static func processList() -> Data {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -222,9 +269,9 @@ public final class Sampler {
         process.environment = ["LC_ALL": "C"]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return [] }
+        guard (try? process.run()) != nil else { return Data() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return grouped(parseProcesses(String(decoding: data, as: UTF8.self)))
+        return data
     }
 }

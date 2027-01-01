@@ -5,15 +5,18 @@ import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private let label = MenuBarLabel()
     private let panel = PanelView()
     private let loginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
-    private let queue = DispatchQueue(label: "sampler", qos: .utility)
+    private let queue = DispatchQueue(label: "sampler", qos: .utility, autoreleaseFrequency: .workItem)
     private lazy var sampler = Sampler()
     private let alertsOffItem = NSMenuItem(title: "Alerts Are Off – Turn On…", action: #selector(openNotificationSettings), keyEquivalent: "")
     private var monitor = AlertMonitor()
-    private var timer: Timer?
+    private var timer: DispatchSourceTimer?
     private var isOpen = false
+    private var screensAreAsleep = false
+    private var latest = Snapshot()
+    private var shown: (title: String, level: Level)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -29,8 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(withTitle: "Quit MacPulse", action: #selector(NSApplication.terminate), keyEquivalent: "q")
-        statusItem.button?.font = font
-        statusItem.button?.title = "–"
+        if let button = statusItem.button {
+            label.frame = button.bounds
+            label.autoresizingMask = [.width, .height]
+            button.addSubview(label)
+        }
+        showTitle("–", level: .normal)
         statusItem.menu = menu
         let center = UNUserNotificationCenter.current()
         center.delegate = self
@@ -38,8 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             guard granted, CommandLine.arguments.contains("--test-alert") else { return }
             self.queue.async { self.send(.sustainedHeat) }
         }
-        refresh(full: true)
-        schedule(every: 5)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(screensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(screensDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        queue.async { self.refresh(full: true, showPanel: false) }
+        schedule()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -49,32 +59,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             let denied = settings.authorizationStatus == .denied
             RunLoop.main.perform(inModes: [.common]) { self.alertsOffItem.isHidden = !denied }
         }
-        refresh(full: true)
-        schedule(every: 2)
+        panel.snapshot = queue.sync { latest }
+        queue.async { self.refresh(full: true, showPanel: true) }
+        schedule()
     }
 
     func menuDidClose(_ menu: NSMenu) {
         isOpen = false
-        schedule(every: 5)
+        schedule()
     }
 
-    private func schedule(every interval: TimeInterval) {
-        timer?.invalidate()
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.refresh(full: self.isOpen)
-        }
-        timer.tolerance = interval / 5
-        RunLoop.main.add(timer, forMode: .common)
+    @objc private func screensDidSleep() {
+        screensAreAsleep = true
+        schedule()
+    }
+
+    @objc private func screensDidWake() {
+        screensAreAsleep = false
+        schedule()
+    }
+
+    private func schedule() {
+        timer?.cancel()
+        let isOpen = isOpen
+        let seconds = isOpen ? 2 : screensAreAsleep ? 15 : 5
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(seconds * 200))
+        timer.setEventHandler { [weak self] in self?.refresh(full: isOpen, showPanel: isOpen) }
+        timer.resume()
         self.timer = timer
     }
 
-    private func refresh(full: Bool) {
-        queue.async {
-            let snapshot = self.sampler.sample(full: full)
-            DispatchQueue.main.async { self.show(snapshot) }
-            self.monitor.update(snapshot, at: ProcessInfo.processInfo.systemUptime).forEach(self.send)
+    private func refresh(full: Bool, showPanel: Bool) {
+        let snapshot = sampler.sample(full: full)
+        latest = snapshot
+        let title = Format.title(snapshot)
+        let level = Format.titleLevel(snapshot)
+        let titleChanged = shown.map { $0 != (title, level) } ?? true
+        shown = (title, level)
+        if titleChanged || showPanel {
+            DispatchQueue.main.async {
+                if titleChanged { self.showTitle(title, level: level) }
+                if showPanel { self.panel.snapshot = snapshot }
+            }
         }
+        monitor.update(snapshot, at: ProcessInfo.processInfo.systemUptime).forEach(send)
     }
 
     private func send(_ kind: AlertKind) {
@@ -103,18 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         completionHandler()
     }
 
-    private func show(_ snapshot: Snapshot) {
-        panel.snapshot = snapshot
-        guard let button = statusItem.button else { return }
-        let title = Format.title(snapshot)
-        if let colored = Format.coloredTitle(snapshot, font: font) {
-            button.attributedTitle = colored
-        } else {
-            button.title = title
-        }
-        let width = ceil(button.attributedTitle.size().width)
+    private func showTitle(_ title: String, level: Level) {
+        let width = label.show(title, level: level)
         if statusItem.length != width { statusItem.length = width }
-        button.setAccessibilityLabel("MacPulse, CPU \(title)")
+        statusItem.button?.setAccessibilityLabel("MacPulse, CPU \(title)")
     }
 
     @objc private func openActivityMonitor() {
